@@ -8,8 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Globe, Check, RefreshCw } from "lucide-vue-next";
 import { useGold, METAL_META, type Thresholds, type GoldConnection } from "./composables/useGold";
+import MarketData from "./MarketData.vue";
 
-const { metals, nodeName, stale, lastError, updatedAtText, thresholds, loadThresholds, saveThresholds } = useGold();
+const { metals, rows: marketRows, nodeName, stale, lastError, updatedAtText, thresholds, loadThresholds, saveThresholds, exchangeRate, exchangeRateText, exchangeRateUpdatedAtText, exchangeRateStale } = useGold();
 const endpoint = ref("");
 const apiKey = ref("");
 const connectionReady = ref(false);
@@ -131,8 +132,13 @@ async function save() {
   }
 }
 
+function marketName(id: string, fallback: string): string {
+  return marketRows.value.find(row => row.id === id)?.name ?? fallback;
+}
+
 const statusText = computed(() => {
   if (stale.value) return "数据异常";
+  if (lastError.value) return "部分数据异常";
   return nodeName.value ? `节点 ${nodeName.value}` : "等待数据";
 });
 </script>
@@ -142,7 +148,7 @@ const statusText = computed(() => {
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-2">
         <Globe class="h-5 w-5" />
-        <h2 class="text-base font-semibold">金价监控 · V2</h2>
+        <h2 class="text-base font-semibold">金价与汇率 · V2</h2>
       </div>
       <Badge
         variant="outline"
@@ -155,13 +161,16 @@ const statusText = computed(() => {
 
     <div class="flex items-center justify-between gap-2">
       <p class="text-xs text-muted-foreground tabular-nums" title="节点采集时间，按本地时区显示">
-        数据更新：{{ updatedAtText }}
+        采集更新：{{ updatedAtText }}
       </p>
       <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="refreshing" @click="refresh">
         <RefreshCw class="h-3 w-3 mr-1" />刷新
       </Button>
     </div>
     <p v-if="lastError" class="text-xs text-yellow-600 dark:text-yellow-500 break-words">{{ lastError }}</p>
+
+    <MarketData :rows="marketRows" :exchange-rate="exchangeRate" :exchange-rate-text="exchangeRateText"
+      :exchange-rate-updated-at-text="exchangeRateUpdatedAtText" :exchange-rate-stale="exchangeRateStale" />
 
     <details class="rounded-md border p-3" :open="connectionExpanded" @toggle="onConnectionToggle">
       <summary class="cursor-pointer text-sm font-medium">PersonalApiV2 连接设置</summary>
@@ -186,13 +195,13 @@ const statusText = computed(() => {
     </details>
 
     <p class="text-xs text-muted-foreground">
-      设定卖出价的上/下限。越界时右侧弹出提醒（仅手动关闭）。留空表示不限。
+      设定金价的上/下限。9999 折算值按参考价提醒；行情过期时暂停提醒。留空表示不限。
     </p>
 
     <Card v-for="row in rows" :key="row.id">
       <CardHeader class="py-2 px-3">
         <CardTitle class="text-sm flex items-center justify-between">
-          <span>{{ row.name }}</span>
+          <span>{{ marketName(row.id, row.name) }}</span>
           <span class="text-xs text-muted-foreground tabular-nums">
             当前 {{ currentPrice(row.id) }}
           </span>

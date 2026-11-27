@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from "vue";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { LazyStore } from "@tauri-apps/plugin-store";
 import { invoke } from "@tauri-apps/api/core";
 import { pluginRegistry } from "@/plugins/registry";
 import { Button } from "@/components/ui/button";
@@ -10,24 +11,43 @@ import LogView from "./LogView.vue";
 
 const contentId = ref<string | null>(null);
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+const unlisteners: UnlistenFn[] = [];
+let disposed = false;
+const pluginStore = new LazyStore("settings.json");
+async function subscribe<T>(name: string, handler: (event: { payload: T }) => void) {
+  const stop = await listen<T>(name, handler);
+  if (disposed) stop(); else unlisteners.push(stop);
+}
+async function closeDisabledDiary() {
+  try {
+    const disabled = await pluginStore.get<string[]>("plugins.disabled");
+    if (!disposed && contentId.value === "diary" && disabled?.includes("diary")) await close();
+  } catch { /* A settings read failure must not close another plugin's window. */ }
+}
 
 onMounted(async () => {
-  await listen<string>("floating:set-content", (event) => {
+  await subscribe<string>("floating:set-content", (event) => {
     contentId.value = event.payload;
+    if (event.payload === "diary") void closeDisabledDiary();
   });
 
-  await listen<boolean>("theme:change", (event) => {
+  await subscribe<boolean>("theme:change", (event) => {
     applyTheme(event.payload);
   });
+  await subscribe("plugins:changed", () => { void closeDisabledDiary(); });
+  if (disposed) return;
 
   // ESC key closes floating window
   document.addEventListener("keydown", onKeydown);
 
   await syncTheme();
+  if (disposed) return;
   pollTimer = setInterval(syncTheme, 500);
 });
 
 onUnmounted(() => {
+  disposed = true;
+  unlisteners.forEach(stop => stop());
   if (pollTimer) clearInterval(pollTimer);
   document.removeEventListener("keydown", onKeydown);
 });

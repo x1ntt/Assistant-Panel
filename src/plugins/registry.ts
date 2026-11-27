@@ -3,6 +3,17 @@ import type { PanelPlugin } from "./types";
 
 export const pluginRegistry: PanelPlugin[] = [
   {
+    id: "diary",
+    name: "小日记",
+    description: "记录每天的小事，数据保存在 PersonalApiV2",
+    icon: "BookOpen",
+    category: "api",
+    compactView: defineAsyncComponent(() => import("./diary/Compact.vue")),
+    floatingView: defineAsyncComponent(() => import("./diary/Floating.vue")),
+    order: 6,
+    enabled: true,
+  },
+  {
     id: "network-traffic",
     name: "网络流量",
     description: "网络接口速度与累计流量",

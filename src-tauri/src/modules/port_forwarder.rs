@@ -1,7 +1,7 @@
 use crate::state::{AppState, ConnectionSnapshot, ConnectionStats, ForwardRule, ForwardRuleSnapshot, NewRule};
 use nanoid::nanoid;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -17,7 +17,7 @@ pub fn start_tcp_sync(
     let id = nanoid!();
     let bind_addr = format!("{}:{}", rule.listen_addr, rule.listen_port);
 
-    let std_listener = std::net::TcpListener::bind(&bind_addr)
+    let std_listener = std::net::TcpListener::bind((rule.listen_addr.as_str(), rule.listen_port))
         .map_err(|e| format!("绑定失败 {}: {}", bind_addr, e))?;
     std_listener.set_nonblocking(true)
         .map_err(|e| format!("设置非阻塞失败: {}", e))?;
@@ -33,6 +33,7 @@ pub fn start_tcp_sync(
         total_bytes_out: AtomicU64::new(0),
         connections: std::sync::Mutex::new(HashMap::new()),
         cancel: tokio_util::sync::CancellationToken::new(),
+        stopped: AtomicBool::new(false),
     });
 
     {
@@ -42,6 +43,7 @@ pub fn start_tcp_sync(
 
     let rule_clone = forward_rule.clone();
     std::thread::spawn(move || {
+        let shutdown = rule_clone.clone();
         let rt = tokio::runtime::Runtime::new().expect("failed to create tokio runtime");
         rt.block_on(async move {
             let listener = TcpListener::from_std(std_listener)
@@ -52,6 +54,9 @@ pub fn start_tcp_sync(
             tokio::spawn(async move { stats_loop(r2, app).await; });
             rule_clone.cancel.cancelled().await;
         });
+        // Releasing the runtime drops the listener before a replacement binds.
+        drop(rt);
+        shutdown.stopped.store(true, Ordering::Release);
     });
 
     Ok(id)
@@ -207,6 +212,13 @@ pub fn stop_sync(rule_id: &str, state: &AppState) -> Result<(), String> {
     };
     if let Some(rule) = rule {
         rule.cancel.cancel();
+        let started = std::time::Instant::now();
+        while !rule.stopped.load(Ordering::Acquire) {
+            if started.elapsed() > Duration::from_secs(2) {
+                return Err("等待监听端口释放超时，请稍后重试".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let mut rules = state.port_forwards.lock().unwrap();
         rules.remove(rule_id);
         Ok(())

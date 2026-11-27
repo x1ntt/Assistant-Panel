@@ -26,6 +26,7 @@
 - [x] 卡片拖拽排序 (持久化)
 - [x] 待办事项（两级任务、行内编辑、完成联动与可靠本地持久化）
 - [x] API 面板（PersonalApiV2 金价订阅、采集时间与阈值提醒）
+- [x] 小日记（当天记录、月历预览、历史查询，数据存储于 PersonalApiV2）
 - [x] 退出按钮 (确认弹窗) + Alt+F4 屏蔽
 
 ## 开发
@@ -71,6 +72,8 @@ Tauri 开发模式通过 `beforeDevCommand` 启动 Vite（端口 1420）。正�
 
 ## 端口转发规则恢复
 
+监听地址可直接输入，也可展开右侧下拉框选择；每次展开都会重新枚举接口，包含面板启动后新增的接口，并显示接口名称。枚举失败时保留上次列表并提示，可继续手动输入。编辑运行中的规则会重新绑定；绑定失败时尝试恢复原规则，保留原配置。
+
 规则保存在应用数据目录的 `settings.json`，键为 `port-forward.rules`。重启后即使端口被占用或监听 IP 不可用，规则仍保留在列表中，显示“启动失败”和原因，可点击播放按钮重试；暂停规则保持暂停。
 
 加载完成前禁止修改规则；配置文件损坏或读取失败时显示错误并允许重试，不以空列表覆盖配置。保存失败时显示“规则未保存”，保留当前运行状态并提供“重试保存”；成功保存前禁止继续修改，避免重复新增或覆盖待保存的更改。未保存的更改在退出应用后可能丢失。
@@ -99,6 +102,8 @@ Tauri 开发模式通过 `beforeDevCommand` 启动 Vite（端口 1420）。正�
 
 ## 待办事项
 
+悬停任务文字可查看原始添加时间（按电脑本地时区显示）；父任务、子任务及已完成任务均支持，编辑不会改变添加时间。
+
 任务文字与输入使用 11px 字号。有子任务的父任务左侧箭头可展开/收起子任务，默认展开；折叠状态保留在本次运行中，重启后恢复展开，不参与任务数据同步。新增子任务会自动展开；折叠前先保存正在编辑的子任务，保存失败时保留展开与草稿。折叠不改变完成计算或级联删除范围。Todo 后端状态在 Builder 阶段注册，不依赖 setup 读取设置完成后才能首次加载。
 
 “待办事项”默认启用，标题徽标是未删除的顶层任务总数。在设置中禁用只隐藏卡片，不清除已保存任务。
@@ -112,6 +117,36 @@ Tauri 开发模式通过 `beforeDevCommand` 启动 Vite（端口 1420）。正�
 
 待办交互与数据回归：`node --test src/plugins/todo/Compact.test.mjs src/plugins/todo/components/TodoDraft.test.mjs src/plugins/todo/model.test.mjs src/plugins/todo/repository.test.mjs`。
 
+## 小日记
+
+卡片标题栏的“离开模糊”开关位于悬浮窗按钮左侧，状态保存在 `diary.blurOnLeave`。启用后，鼠标离开整张卡片会模糊内容，移回卡片（包括标题栏）恢复显示。
+
+初次加载与刷新重叠的相同读取会合并；临时网络错误或 HTTP 500/502/503/504 的读取最多尝试三次，写入不自动重试。应用日志的 `diary` 页签（以及 `system`）记录请求编号、操作、尝试次数、HTTP 状态、服务端错误码/消息和耗时；不记录原始响应正文、日记正文或 Key。非 JSON 错误响应也会保留 HTTP 状态，便于区分服务端 500 与接口格式错误。
+
+两个窗口的小日记 HTTP 请求共用队列，避免打开月历时 month/day 并发访问服务端；等待期间切换账号或禁用插件，会在发送前重新核对设置。非 JSON 错误新增 `content_type` 与 `response_hint`，例如 `typecho_database_query_error` 表示识别出 Typecho 默认数据库查询错误页。若持续出现 HTML 500，可参考 Server/PersonalApiV2/Readme.md 的 SQLite 初始化锁等待配置；面板的队列与重试不能替代服务端初始化修复。
+
+先将 Server 中的 PersonalApiV2 更新到 **1.3.0**，在 Typecho 后台禁用后重新启用，以创建日记表并保留现有数据。进入助手面板「设置 → PersonalApiV2 连接」，填写接口地址和用户 Key。与 API 面板共用现有 `api-dashboard.connection` 配置，不需要重复生成 Key；API 面板禁用时，小日记仍可独立使用。
+
+- 卡片显示北京时间当天日期、星期和记录；日期行右侧 **+** 添加。新增记录按 **Enter** 或 **Shift+Enter**，Server 确认后继续聚焦下一条；没有子任务。双击记录或按 **Enter / F2** 行内编辑；编辑回车、草稿失焦均保存后结束，**Esc** 取消草稿。输入法确认不提交。
+- 标题右侧悬浮窗按钮打开月历。今天有强调标记，有记录的日期显示小点；悬停显示最多三条、每条前 100 字的预览。点击日期在下方显示完整列表；顶部可输入 `YYYY-MM-DD`，支持月份翻页及返回今天。底部显示本月数量及当前用户的总条数；删除后数量减少。
+- 新增、修改、删除均以 Server 的 **Asia/Shanghai** 当天为准。历史只读，无补写入口。跨日自动切换当天，前一天的未提交草稿保留并提示，可复制后取消，不会自动改归新的一天。单条最多 2000 个 Unicode 字符，按纯文本展示。
+- 记录仅保存在 Server 数据库。本地内存保留当前展示与未提交草稿，退出后不保存草稿；只有接口地址、Key 等设置写入本地。失败保留草稿并允许重试。响应丢失后复用记录 ID，避免重复新增；版本冲突不会覆盖其他客户端的修改，可先复制草稿，取消编辑、刷新后再编辑。
+- 两个窗口通过无正文的事件同步；打开、窗口获焦、切换日期和保存时按需读取，没有日记后台轮询。服务端后台删除后，点击刷新或重新聚焦窗口获取更新。设置中关闭“小日记”立即隐藏卡片、关闭对应悬浮窗并停止新请求，保留服务端数据；已发送的写请求仍可能完成。
+- 更换共享地址或 Key 会清空旧用户展示数据和草稿；旧连接的在途响应不会填入新用户界面。Key 轮换不改变 Server 用户；删除 Server 用户会清除其全部日记。
+
+Typecho「PersonalApiV2 控制面板 → 小日记」按顶部 Key 区分用户，始终显示总条数。选择某天、某月、某年并输入相应格式后查询，每页 50 条；管理员可确认删除任意日期的单条记录，这是普通客户端“历史只读”规则的唯一例外，不提供历史编辑或补写。
+
+实现入口：`src/plugins/diary/`（视图、日期规则、内存请求状态），`src-tauri/src/modules/personal_api.rs`（按需 HTTP 与共享配置命令），以及 `Server/PersonalApiV2/PersonalApiV2/Diary/`（服务端规则与存取）。输入框复用 Todo 的无数据状态组件 `TodoDraft.vue`，不依赖 Todo 插件启用。
+
+验证命令：
+
+```sh
+node --test src/plugins/diary/model.test.mjs src/plugins/todo/components/TodoDraft.test.mjs
+cargo test --manifest-path src-tauri/Cargo.toml --lib personal_api::tests --offline
+```
+
+Windows 浏览器交互回归使用独立 Edge 无头进程、模拟 Tauri/Server 响应，不读取真实配置或连接线上 API。在项目根目录先运行 `node node_modules/vite/bin/vite.js --config tests/diary-ui/vite.config.mjs`，另一个终端运行 `node tests/diary-ui/browser.mjs`。需要默认安装位置的 Microsoft Edge；截图及隔离浏览器配置写入忽略的 `target/diary-ui/`。服务端的真实 Typecho HTTP/SQLite 测试见 Server 的 Readme。
+
 ## 窗口置顶
 
 卡片正文仅一行启用开关与快捷键录制框。保留快捷键置顶/取消当前窗口的功能，取消置顶仍可通过同一快捷键操作；不再显示窗口列表、批量取消按钮或快捷键提示文案。关闭开关后仍可设置下次启用时使用的快捷键。
@@ -122,11 +157,13 @@ Tauri 开发模式通过 `beforeDevCommand` 启动 Vite（端口 1420）。正�
 
 后台统一请求 `GET <接口地址>?group=node&type=list&collectors=gold&client_id=<本机客户端ID>&ttl=120`，通过 `X-API-Key` 请求头认证，每轮完成后间隔 30 秒再次请求。配置保存后立即请求，也可点击“刷新”。只订阅 `gold`，不触发其他功能采集；即使面板收起仍续订，退出应用后订阅最多 120 秒自然过期。首次订阅可能需要等待 Node 下次轮询与采集，手动刷新只是重新读取服务端快照。Node 必须使用同一用户 Key 并启用 gold。
 
-主卡片和悬浮窗的“数据更新”显示 V2 `collected_at`，按电脑本地时区转换，表示节点实际采集时间。多节点时优先选未过期且在线的金价，再选采集时间较新的数据。过期、节点离线或请求失败时标记异常；请求失败保留上一份价格和原采集时间，重新打开窗口也保留异常状态。无历史数据时显示“暂无数据”。切换地址或 Key 会清空上一来源的数据与提醒状态，避免混用不同用户的数据。
+主卡片、详情页及悬浮窗显示 9999参考价、伦敦金和美元兑人民币（每1美元对应人民币，保留至少4位小数）。Node 1.4.0 的9999为 `伦敦金 × USD/CNY ÷ 31.1034768` 的折算值，标注“参考价/折算”，不包含国内溢价和费用。沿用 `api-dashboard.thresholds`；旧Node缺少汇率时明确显示等待，不复用其他来源汇率。
 
-沿用黄金 9999、伦敦金两行及原有阈值设置（`api-dashboard.thresholds`）。只有有效、未过期的价格参与后台阈值提醒；前端按服务端 `max_age` 和采集/接收时间持续判断过期，不把客户端刷新时间当作数据更新时间。
+“采集更新”显示 V2 collected_at，行内“行情”显示上游 quoted_at，均按电脑本地时区。折算行采用金价/汇率中较早时间。行情超过15分钟或明显超前时标异常，金价与汇率分别判定；过期的参考价不会触发阈值提醒，仍可显示有效的伦敦金。不会使用刷新时间冒充行情时间或推算每日高低值。
 
-前端状态回归：`node --test src/plugins/api-dashboard/composables/useGold.test.mjs`。后端请求、解析与错误处理：`cargo test --manifest-path src-tauri/Cargo.toml modules::gold_monitor::tests`。
+多节点时优先在线且未过期的结果，再比较有效状态、未过期输入数量、完整度和采集时间，始终保留同一份节点样本。HTTP失败保留整份上一快照和原时间并标异常；FX部分失败不沿用旧FX补算。切换地址或Key会清空金价、汇率、时间与提醒状态。Server现有JSON转发已支持新增字段，无需修改表或升级插件；更新Node和Panel即可。
+
+验证：`node --test src/plugins/api-dashboard/composables/useGold.test.mjs`；`cargo test --manifest-path src-tauri/Cargo.toml --lib modules::gold_monitor::tests --offline`；`pnpm build`。独立界面验证：先运行 `node node_modules/vite/bin/vite.js --config tests/api-dashboard-ui/vite.config.mjs`，另一终端运行 `node tests/api-dashboard-ui/browser.mjs`；使用默认路径的Edge无头进程与模拟Tauri响应，验证主卡片/悬浮窗、汇率、时间、窄布局、部分失败和Key清空，截图写入 `target/api-dashboard-ui/`。不读真实Key、不连接生产API。
 
 ## 项目结构
 

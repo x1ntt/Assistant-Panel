@@ -51,6 +51,8 @@ const STORE_KEY = "port-forward.rules";
 export function usePortForward() {
   const rules = ref<ForwardRule[]>([]);
   const interfaces = ref<InterfaceInfo[]>([]);
+  const interfacesLoading = ref(false);
+  const interfacesError = ref("");
   const loading = ref(true);
   const ready = ref(false);
   const busy = ref(false);
@@ -62,10 +64,15 @@ export function usePortForward() {
   const store = new LazyStore("settings.json");
 
   async function loadInterfaces() {
+    if (interfacesLoading.value) return;
+    interfacesLoading.value = true;
     try {
       interfaces.value = await invoke<InterfaceInfo[]>("get_interfaces");
+      interfacesError.value = "";
     } catch (e) {
-      console.error("获取接口失败:", e);
+      interfacesError.value = `获取接口失败: ${String(e)}`;
+    } finally {
+      interfacesLoading.value = false;
     }
   }
 
@@ -180,6 +187,38 @@ export function usePortForward() {
     });
   }
 
+  async function updateRule(id: string, next: SavedRule) {
+    return mutate(async () => {
+      const index = rules.value.findIndex(rule => rule.id === id);
+      const original = rules.value[index];
+      if (!original) throw new Error("规则不存在");
+      const saved = { ...next, listenAddr: next.listenAddr.trim(), paused: original.paused };
+      if (!saved.listenAddr || !saved.targetAddr.trim() || saved.listenPort < 1 || saved.listenPort > 65535
+        || saved.targetPort < 1 || saved.targetPort > 65535) throw new Error("请填写有效地址和端口（1–65535）");
+      if (original.paused) {
+        rules.value[index] = { ...original, ...saved, editing: false, error: undefined };
+        return;
+      }
+      if (original.running) await invoke("remove_forward_rule", { id });
+      try {
+        const snapshot = await invoke<ForwardRule>("add_forward_rule", { rule: saved });
+        rules.value[index] = { ...snapshot, expanded: original.expanded, editing: false, paused: false };
+      } catch (error) {
+        // Keep the old definition when a new address cannot bind.
+        rules.value[index] = { ...original, running: false };
+        if (original.running) {
+          try {
+            const snapshot = await invoke<ForwardRule>("add_forward_rule", { rule: original });
+            rules.value[index] = { ...snapshot, expanded: original.expanded, editing: true, paused: false };
+          } catch (restoreError) {
+            rules.value[index]!.error = `恢复原规则失败: ${String(restoreError)}`;
+          }
+        }
+        throw error;
+      }
+    });
+  }
+
   async function pauseRule(id: string) {
     return mutate(async () => {
       const rule = rules.value.find(rule => rule.id === id);
@@ -264,10 +303,10 @@ export function usePortForward() {
   });
 
   return {
-    rules, interfaces,
+    rules, interfaces, interfacesLoading, interfacesError,
     loading, ready, busy, loadError, saveError, operationError,
     restoreRules, retrySave,
-    addRule, removeRule, disconnect,
+    addRule, updateRule, removeRule, disconnect,
     pauseRule, resumeRule,
     toggleExpand, toggleEdit,
     formatBytes, formatSpeed,

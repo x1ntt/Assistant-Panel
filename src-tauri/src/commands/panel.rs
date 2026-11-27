@@ -267,12 +267,18 @@ pub fn show_floating(app: AppHandle) -> Result<(), String> {
         .unwrap_or((0, main_size.height));
     let y = screen_y + (screen_h as i32 / 2) - (float_height as i32 / 2);
 
-    floating.set_size(tauri::PhysicalSize::new(float_width as u32, float_height)).ok();
-    floating.set_position(tauri::PhysicalPosition::new(start_x, y)).ok();
-    floating.show().ok();
+    // Move to the target monitor before sizing: the first open may cross DPI
+    // contexts, causing Windows to scale a size applied on the old display.
+    let size = tauri::PhysicalSize::new(float_width as u32, float_height);
+    floating.set_position(tauri::PhysicalPosition::new(start_x, y)).map_err(|e| e.to_string())?;
+    floating.set_size(size).map_err(|e| e.to_string())?;
+    floating.show().map_err(|e| e.to_string())?;
 
     // Animate slide out
     animate_position(&floating, start_x, target_x, y, 150);
+    // Showing/moving can deliver another DPI resize. Reassert our physical
+    // dimensions once the window has reached its final display.
+    floating.set_size(size).map_err(|e| e.to_string())?;
     floating.set_focus().ok();
 
     // Show close button between windows (centered on floating window)

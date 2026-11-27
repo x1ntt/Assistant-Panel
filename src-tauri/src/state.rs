@@ -64,6 +64,7 @@ pub struct ForwardRule {
     pub total_bytes_out: AtomicU64,
     pub connections: Mutex<HashMap<String, Arc<ConnectionStats>>>,
     pub cancel: CancellationToken,
+    pub stopped: AtomicBool,
 }
 
 pub struct ConnectionStats {

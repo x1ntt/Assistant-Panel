@@ -32,7 +32,11 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_positioner::init())
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        .plugin(tauri_plugin_window_state::Builder::new()
+            // These windows are laid out relative to the panel on every open.
+            // A deferred restore must not overwrite their initial dimensions.
+            .with_denylist(&["floating", "close-btn"])
+            .build())
         .plugin(tauri_plugin_opener::init())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -278,6 +282,9 @@ pub fn run() {
             modules::gold_monitor::get_gold_connection,
             modules::gold_monitor::save_gold_connection,
             modules::gold_monitor::refresh_gold_data,
+            modules::personal_api::get_personal_api_connection,
+            modules::personal_api::save_personal_api_connection,
+            modules::personal_api::diary_request,
             commands::settings::get_settings,
             commands::settings::set_setting,
             commands::settings::set_app_always_on_top,

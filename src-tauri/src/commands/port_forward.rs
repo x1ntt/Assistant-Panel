@@ -55,15 +55,13 @@ pub async fn get_interfaces() -> Result<Vec<InterfaceInfo>, String> {
         ip: "0.0.0.0".to_string(),
     }];
 
-    if let Ok(addrs) = local_ip_address::list_afinet_netifas() {
-        for (_name, ip) in addrs {
-            let ip_str = ip.to_string();
-            if !ip_str.starts_with("127.") && !ip_str.starts_with("::") {
-                interfaces.push(InterfaceInfo {
-                    name: "接口".to_string(),
-                    ip: ip_str,
-                });
-            }
+    let addrs = local_ip_address::list_afinet_netifas()
+        .map_err(|error| format!("枚举网络接口失败: {error}"))?;
+    let mut seen = std::collections::HashSet::from(["0.0.0.0".to_string(), "127.0.0.1".to_string()]);
+    for (name, ip) in addrs {
+        let ip = ip.to_string();
+        if seen.insert(ip.clone()) {
+            interfaces.push(InterfaceInfo { name, ip });
         }
     }
 
@@ -115,9 +113,7 @@ pub fn remove_forward_rule(id: String, state: State<'_, AppState>) -> Result<(),
         rules.get(&id).cloned()
     };
     if let Some(rule) = rule {
-        rule.cancel.cancel();
-        let mut rules = state.port_forwards.lock().unwrap();
-        rules.remove(&id);
+        port_forwarder::stop_sync(&id, &state)?;
 
         state.logger.plugin("port-forward", "INFO",
             &format!("规则删除: {}:{} -> {}:{}",
@@ -135,9 +131,7 @@ pub fn pause_forward(id: String, state: State<'_, AppState>) -> Result<(), Strin
         rules.get(&id).cloned()
     };
     if let Some(rule) = rule {
-        rule.cancel.cancel();
-        let mut rules = state.port_forwards.lock().unwrap();
-        rules.remove(&id);
+        port_forwarder::stop_sync(&id, &state)?;
 
         state.logger.plugin("port-forward", "INFO",
             &format!("规则暂停: {}:{} -> {}:{}",

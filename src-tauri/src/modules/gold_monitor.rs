@@ -18,6 +18,7 @@ const GOLD_9999_KEY: &str = "黄金_9999";
 const LONDON_GOLD_KEY: &str = "伦敦金(现货黄金)";
 const GOLD_9999_ID: &str = "gold9999";
 const LONDON_GOLD_ID: &str = "londonGold";
+const SOURCE_MAX_AGE_SECS: i64 = 900;
 
 static ALERT_STATE: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
 static MONITOR: Mutex<MonitorCache> = Mutex::new(MonitorCache {
@@ -34,8 +35,8 @@ struct MonitorCache {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GoldConnection {
-    endpoint: String,
-    api_key: String,
+    pub(crate) endpoint: String,
+    pub(crate) api_key: String,
     client_id: String,
 }
 
@@ -160,6 +161,7 @@ pub fn save_gold_connection(
     cache.snapshot = Some(snapshot.clone());
     *ALERT_STATE.lock().unwrap() = None;
     let _ = app.emit("gold:data", &snapshot);
+    let _ = app.emit("personal-api:connection-changed", ());
     REFRESH.notify_one();
     Ok(connection)
 }
@@ -183,6 +185,23 @@ pub struct MetalInfo {
     high_price: Option<f64>,
     low_price: Option<f64>,
     unit: String,
+    estimated: bool,
+    quoted_at: Option<i64>,
+    expires_at: Option<i64>,
+    stale: bool,
+    error: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExchangeRateInfo {
+    base: String,
+    quote: String,
+    rate: Option<f64>,
+    quoted_at: Option<i64>,
+    expires_at: Option<i64>,
+    stale: bool,
+    error: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -192,6 +211,7 @@ pub struct GoldSnapshot {
     stale: bool,
     node_name: Option<String>,
     metals: Vec<MetalInfo>,
+    exchange_rate: Option<ExchangeRateInfo>,
     collected_at: Option<i64>,
     expires_at: Option<i64>,
     error: Option<String>,
@@ -220,7 +240,7 @@ fn parse_price(v: Option<&serde_json::Value>) -> Option<f64> {
         Some(serde_json::Value::Number(n)) => n.as_f64(),
         _ => None,
     };
-    price.filter(|p| p.is_finite())
+    price.filter(|p| p.is_finite() && *p > 0.0)
 }
 
 fn load_thresholds(app: &AppHandle) -> HashMap<String, Threshold> {
@@ -232,16 +252,77 @@ fn load_thresholds(app: &AppHandle) -> HashMap<String, Threshold> {
         .unwrap_or_default()
 }
 
-fn extract_metal(metals: &serde_json::Value, key: &str, id: &str) -> Option<MetalInfo> {
+fn source_time(value: &serde_json::Value, now: i64) -> (Option<i64>, Option<i64>, bool) {
+    let quoted = timestamp(value.get("quoted_at"));
+    let expires = quoted.and_then(|time| time.checked_add(SOURCE_MAX_AGE_SECS));
+    let stale = value.get("stale").and_then(|v| v.as_bool()) == Some(true)
+        || expires.map(|time| now > time).unwrap_or(false)
+        || quoted
+            .map(|time| time > now.saturating_add(300))
+            .unwrap_or(false);
+    (quoted, expires, stale)
+}
+
+fn extract_metal(metals: &serde_json::Value, key: &str, id: &str, now: i64) -> Option<MetalInfo> {
     let m = metals.get(key)?;
-    let sell_price = parse_price(m.get("sell_price"))?;
+    let sell_price = parse_price(m.get("sell_price"));
+    let error = m
+        .get("error")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    if sell_price.is_none() && error.is_none() {
+        return None;
+    }
+    let estimated = m.get("estimated").and_then(|v| v.as_bool()) == Some(true)
+        || m.get("price_type").and_then(|v| v.as_str()) == Some("derived");
+    let (quoted_at, expires_at, stale) = source_time(m, now);
     Some(MetalInfo {
         id: id.into(),
-        name: key.into(),
-        sell_price: Some(sell_price),
+        name: if id == GOLD_9999_ID && estimated {
+            "9999参考价（伦敦金折算）".into()
+        } else {
+            key.into()
+        },
+        sell_price,
         high_price: parse_price(m.get("high_price")),
         low_price: parse_price(m.get("low_price")),
         unit: m.get("unit").and_then(|u| u.as_str()).unwrap_or("").into(),
+        estimated,
+        quoted_at,
+        expires_at,
+        stale: stale || sell_price.is_none() || (estimated && quoted_at.is_none()),
+        error,
+    })
+}
+
+fn extract_exchange_rate(gold: &serde_json::Value, now: i64) -> Option<ExchangeRateInfo> {
+    let value = gold.pointer("/data/exchange_rates/USD_CNY")?;
+    let valid_pair = value.get("base").and_then(|v| v.as_str()) == Some("USD")
+        && value.get("quote").and_then(|v| v.as_str()) == Some("CNY");
+    let rate = if valid_pair && value.get("status").and_then(|v| v.as_str()) == Some("ok") {
+        parse_price(value.get("rate"))
+    } else {
+        None
+    };
+    let error = if !valid_pair {
+        Some("汇率币种不匹配，需要 USD/CNY".into())
+    } else {
+        value
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .or_else(|| rate.is_none().then(|| "USD/CNY 汇率暂不可用".into()))
+    };
+    let (quoted_at, expires_at, stale) = source_time(value, now);
+    Some(ExchangeRateInfo {
+        base: "USD".into(),
+        quote: "CNY".into(),
+        rate,
+        quoted_at,
+        expires_at,
+        stale: stale || rate.is_none() || quoted_at.is_none(),
+        error,
     })
 }
 
@@ -252,6 +333,14 @@ fn evaluate_alerts(app: &AppHandle, metals: &[MetalInfo]) {
     let state = guard.get_or_insert_with(HashMap::new);
 
     for metal in metals {
+        if metal.stale
+            || metal
+                .expires_at
+                .map(|time| chrono::Utc::now().timestamp() > time)
+                .unwrap_or(false)
+        {
+            continue;
+        }
         let Some(th) = thresholds.get(&metal.id) else {
             continue;
         };
@@ -300,6 +389,7 @@ fn error_snapshot(message: String) -> GoldSnapshot {
         stale: true,
         node_name: None,
         metals: Vec::new(),
+        exchange_rate: None,
         collected_at: None,
         expires_at: None,
         error: Some(message),
@@ -309,9 +399,10 @@ fn error_snapshot(message: String) -> GoldSnapshot {
 /// Preserve the timestamp with the values on a failed poll, including in newly
 /// opened windows. Configuration changes explicitly replace the whole cache.
 fn retain_last_values(snapshot: &mut GoldSnapshot, previous: Option<&GoldSnapshot>) {
-    if snapshot.metals.is_empty() {
+    if snapshot.metals.is_empty() && snapshot.exchange_rate.is_none() {
         if let Some(previous) = previous {
             snapshot.metals = previous.metals.clone();
+            snapshot.exchange_rate = previous.exchange_rate.clone();
             snapshot.node_name = previous.node_name.clone();
             snapshot.collected_at = previous.collected_at;
             snapshot.expires_at = previous.expires_at;
@@ -323,7 +414,7 @@ fn timestamp(value: Option<&serde_json::Value>) -> Option<i64> {
     value.and_then(|v| v.as_i64()).filter(|t| *t > 0)
 }
 
-/// V2 wraps nodes in `data`; prefer a fresh sample, then the latest collected_at.
+/// Keep all inputs from one node/report; prefer fresh, complete, then recent data.
 fn build_snapshot(json: &serde_json::Value, now: i64) -> GoldSnapshot {
     if json.get("ok").and_then(|v| v.as_bool()) != Some(true) {
         let message = json
@@ -341,23 +432,24 @@ fn build_snapshot(json: &serde_json::Value, now: i64) -> GoldSnapshot {
         let Some(gold) = node.pointer("/collectors/gold") else {
             continue;
         };
-        if gold.get("status").and_then(|v| v.as_str()) != Some("ok") {
+        let collector_ok = gold.get("status").and_then(|v| v.as_str()) == Some("ok");
+        if !collector_ok {
             if let Some(error) = gold.get("error").and_then(|v| v.as_str()) {
                 failure = format!("金价采集失败：{error}");
             }
-            continue;
         }
-        let Some(values) = gold.pointer("/data/metals") else {
-            continue;
-        };
+        let values = gold
+            .pointer("/data/metals")
+            .unwrap_or(&serde_json::Value::Null);
         let metals: Vec<_> = [
             (GOLD_9999_KEY, GOLD_9999_ID),
             (LONDON_GOLD_KEY, LONDON_GOLD_ID),
         ]
         .iter()
-        .filter_map(|(key, id)| extract_metal(values, key, id))
+        .filter_map(|(key, id)| extract_metal(values, key, id, now))
         .collect();
-        if metals.is_empty() {
+        let exchange_rate = extract_exchange_rate(gold, now);
+        if metals.is_empty() && exchange_rate.is_none() {
             continue;
         }
         let collected_at = timestamp(gold.get("collected_at"));
@@ -370,11 +462,47 @@ fn build_snapshot(json: &serde_json::Value, now: i64) -> GoldSnapshot {
                     .filter(|v| *v > 0),
             )
             .and_then(|((collected, received), age)| collected.min(received).checked_add(age));
-        let stale = gold.get("stale").and_then(|v| v.as_bool()) != Some(false)
+        let transport_stale = gold.get("stale").and_then(|v| v.as_bool()) != Some(false)
             || node.get("activity").and_then(|v| v.as_str()) != Some("active")
-            || expires_at.map(|t| now > t).unwrap_or(true);
+            || expires_at.map(|t| now > t).unwrap_or(true)
+            || !collector_ok;
+        let count = metals.iter().filter(|m| m.sell_price.is_some()).count()
+            + usize::from(exchange_rate.as_ref().and_then(|rate| rate.rate).is_some());
+        let all_sources_stale = metals
+            .iter()
+            .filter(|m| m.sell_price.is_some())
+            .all(|m| m.stale)
+            && exchange_rate
+                .as_ref()
+                .filter(|rate| rate.rate.is_some())
+                .map(|rate| rate.stale)
+                .unwrap_or(true);
+        let has_error = metals.iter().any(|m| m.error.is_some())
+            || exchange_rate
+                .as_ref()
+                .map(|rate| rate.error.is_some())
+                .unwrap_or(false);
+        let has_old_source = metals.iter().any(|m| m.stale && m.sell_price.is_some())
+            || exchange_rate
+                .as_ref()
+                .map(|rate| rate.stale && rate.rate.is_some())
+                .unwrap_or(false);
+        let stale = transport_stale || all_sources_stale;
+        let error = if transport_stale {
+            Some(if !collector_ok {
+                failure.clone()
+            } else {
+                "数据已过期或节点离线，等待新的采集回报".into()
+            })
+        } else if has_error {
+            Some("部分行情暂不可用，请查看各项提示".into())
+        } else if has_old_source {
+            Some("部分上游行情时间较旧，可能休市或尚未更新".into())
+        } else {
+            None
+        };
         let snapshot = GoldSnapshot {
-            ok: true,
+            ok: count > 0 && collector_ok,
             stale,
             node_name: Some(
                 node.get("node_name")
@@ -383,11 +511,36 @@ fn build_snapshot(json: &serde_json::Value, now: i64) -> GoldSnapshot {
                     .into(),
             ),
             metals,
+            exchange_rate,
             collected_at,
             expires_at,
-            error: stale.then(|| "金价数据已过期或节点离线，等待新的采集回报".into()),
+            error,
         };
-        let rank = |s: &GoldSnapshot| (!s.stale, s.collected_at.unwrap_or(0));
+        let rank = |s: &GoldSnapshot| {
+            (
+                !s.stale,
+                s.ok,
+                s.metals
+                    .iter()
+                    .filter(|m| m.sell_price.is_some() && !m.stale)
+                    .count()
+                    + usize::from(
+                        s.exchange_rate
+                            .as_ref()
+                            .filter(|rate| !rate.stale)
+                            .and_then(|rate| rate.rate)
+                            .is_some(),
+                    ),
+                s.metals.iter().filter(|m| m.sell_price.is_some()).count()
+                    + usize::from(
+                        s.exchange_rate
+                            .as_ref()
+                            .and_then(|rate| rate.rate)
+                            .is_some(),
+                    ),
+                s.collected_at.unwrap_or(0),
+            )
+        };
         if best
             .as_ref()
             .map(|s| rank(&snapshot) > rank(s))
@@ -547,6 +700,104 @@ mod tests {
                 "伦敦金(现货黄金)": { "sell_price": 3300, "unit": "美元/盎司" }
             } }
         } } })
+    }
+
+    fn market_node(name: &str, collected: i64) -> serde_json::Value {
+        let mut sample = node(name, collected, false);
+        let data = &mut sample["collectors"]["gold"]["data"];
+        data["metals"]["黄金_9999"] = json!({"sell_price":905.47,"estimated":true,
+            "price_type":"derived","unit":"元/克","quoted_at":collected - 60});
+        data["metals"]["伦敦金(现货黄金)"]["quoted_at"] = json!(collected);
+        data["exchange_rates"] = json!({"USD_CNY":{"status":"ok","base":"USD","quote":"CNY",
+            "rate":7.1,"quoted_at":collected - 60}});
+        sample
+    }
+
+    #[test]
+    fn derived_price_and_fx_preserve_source_times_and_camel_case_contract() {
+        let snap = build_snapshot(&json!({"ok":true,"data":{"n":market_node("n",2000)}}), 2100);
+        assert!(snap.ok && !snap.stale);
+        assert_eq!(snap.metals[0].sell_price, Some(905.47));
+        assert!(snap.metals[0].estimated);
+        assert!(snap.metals[0].name.contains("参考价"));
+        assert_eq!(snap.metals[0].quoted_at, Some(1940));
+        assert_eq!(snap.metals[0].high_price, None);
+        let serialized = serde_json::to_value(snap).unwrap();
+        assert_eq!(serialized["exchangeRate"]["rate"], 7.1);
+        assert_eq!(serialized["exchangeRate"]["quotedAt"], 1940);
+        assert_eq!(serialized["exchangeRate"]["expiresAt"], 2840);
+        assert_eq!(serialized["metals"][0]["estimated"], true);
+    }
+
+    #[test]
+    fn source_staleness_is_independent_of_recent_node_report() {
+        let mut sample = market_node("n", 2000);
+        sample["collectors"]["gold"]["data"]["exchange_rates"]["USD_CNY"]["quoted_at"] =
+            json!(1000);
+        sample["collectors"]["gold"]["data"]["metals"]["黄金_9999"]["quoted_at"] = json!(1000);
+        let snap = build_snapshot(&json!({"ok":true,"data":{"n":sample}}), 2100);
+        assert!(snap.ok && !snap.stale);
+        assert!(snap.metals[0].stale);
+        assert!(!snap.metals[1].stale);
+        assert!(snap.exchange_rate.unwrap().stale);
+        assert!(snap.error.unwrap().contains("上游"));
+    }
+
+    #[test]
+    fn fx_failure_and_wrong_pair_do_not_hide_fresh_london() {
+        for rate in [
+            json!({"status":"error","base":"USD","quote":"CNY","error":"HTTP 503"}),
+            json!({"status":"ok","base":"CNY","quote":"USD","rate":0.14,"quoted_at":2000}),
+        ] {
+            let mut sample = market_node("n", 2000);
+            sample["collectors"]["gold"]["data"]["exchange_rates"]["USD_CNY"] = rate;
+            sample["collectors"]["gold"]["data"]["metals"]["黄金_9999"] =
+                json!({"estimated":true,"error":"无法折算"});
+            let snap = build_snapshot(&json!({"ok":true,"data":{"n":sample}}), 2100);
+            assert!(snap.ok && !snap.stale);
+            assert!(snap.metals[0].estimated && snap.metals[0].stale);
+            assert!(snap.metals[0].sell_price.is_none());
+            assert!(snap.metals[1].sell_price.is_some());
+            let fx = snap.exchange_rate.unwrap();
+            assert!(fx.rate.is_none() && fx.error.is_some());
+        }
+        for invalid in [json!(0), json!(-1), json!(true), json!("NaN")] {
+            assert_eq!(parse_price(Some(&invalid)), None);
+        }
+    }
+
+    #[test]
+    fn partial_report_does_not_mix_with_previous_node_but_network_failure_retains_fx() {
+        let good = build_snapshot(
+            &json!({"ok":true,"data":{"n":market_node("previous",2000)}}),
+            2100,
+        );
+        let mut partial = market_node("current", 2000);
+        partial["collectors"]["gold"]["data"]["metals"] = json!({});
+        let mut snap = build_snapshot(&json!({"ok":true,"data":{"n":partial}}), 2100);
+        retain_last_values(&mut snap, Some(&good));
+        assert!(snap.metals.is_empty());
+        assert_eq!(snap.node_name.as_deref(), Some("current"));
+        assert!(snap.exchange_rate.is_some());
+        let mut failed = error_snapshot("network error".into());
+        retain_last_values(&mut failed, Some(&good));
+        assert_eq!(failed.exchange_rate.unwrap().quoted_at, Some(1940));
+        assert!(failed.stale && !failed.ok);
+        assert!(error_snapshot("connection changed".into())
+            .exchange_rate
+            .is_none());
+    }
+
+    #[test]
+    fn more_fresh_inputs_win_without_combining_nodes() {
+        let mut old = market_node("old FX", 2000);
+        old["collectors"]["gold"]["data"]["exchange_rates"]["USD_CNY"]["stale"] = json!(true);
+        old["collectors"]["gold"]["data"]["metals"]["黄金_9999"]["stale"] = json!(true);
+        let response = json!({"ok":true,"data":{"a":old,"b":market_node("fresh",1980)}});
+        let snap = build_snapshot(&response, 2100);
+        assert_eq!(snap.node_name.as_deref(), Some("fresh"));
+        assert_eq!(snap.collected_at, Some(1980));
+        assert_eq!(snap.exchange_rate.unwrap().quoted_at, Some(1920));
     }
 
     #[test]

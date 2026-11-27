@@ -9,9 +9,10 @@ import {
 } from "lucide-vue-next";
 import { usePortForward } from "./composables/usePortForward";
 import { CardHeaderKey } from "@/composables/cardHeader";
+import ListenAddressInput from "./ListenAddressInput.vue";
 
 const {
-  rules, interfaces, addRule, removeRule, disconnect,
+  rules, interfaces, interfacesLoading, interfacesError, loadInterfaces, addRule, updateRule, removeRule, disconnect,
   pauseRule, resumeRule,
   loading, ready, busy, loadError, saveError, operationError,
   restoreRules, retrySave,
@@ -52,7 +53,8 @@ function onListenPortBlur() {
 
 async function confirmAdd() {
   addError.value = "";
-  if (!newRule.value.listenPort || !newRule.value.targetAddr || !newRule.value.targetPort) {
+  newRule.value.listenAddr = newRule.value.listenAddr.trim();
+  if (!newRule.value.listenAddr || !newRule.value.listenPort || !newRule.value.targetAddr || !newRule.value.targetPort) {
     addError.value = "请填写完整"; return;
   }
   try {
@@ -71,8 +73,8 @@ function startEdit(rule: any) {
   toggleEdit(rule.id);
 }
 
-function confirmEdit(rule: any) {
-  toggleEdit(rule.id);
+async function confirmEdit(rule: any) {
+  await updateRule(rule.id, editData.value);
 }
 
 function cancelEdit(rule: any) {
@@ -96,6 +98,7 @@ function protoLabel(p: string) {
       <Button variant="ghost" class="h-5 px-1 text-[9px]" :disabled="busy" @click="retrySave">重试保存</Button>
     </div>
     <div v-if="operationError" class="py-1 text-[9px] text-destructive" role="alert">{{ operationError }}</div>
+    <div v-if="interfacesError" class="py-1 text-[9px] text-destructive" role="alert">{{ interfacesError }}；可手动输入监听地址，或重新打开下拉框重试。</div>
     <fieldset :disabled="!canModify" class="min-w-0 border-0 p-0 m-0">
     <div class="overflow-x-auto">
       <table class="w-full text-[9px] border-collapse">
@@ -167,10 +170,7 @@ function protoLabel(p: string) {
             <tr v-else class="border-b border-primary/30 bg-primary/5">
               <td colspan="7" class="px-0.5 py-0.5">
                 <div class="flex gap-1 items-center">
-                  <select v-model="editData.listenAddr"
-                    class="h-5 text-[9px] bg-background border border-border rounded-sm px-0.5 w-16">
-                    <option v-for="iface in interfaces" :key="iface.ip" :value="iface.ip">{{ iface.ip }}</option>
-                  </select>
+                  <ListenAddressInput v-model="editData.listenAddr" :interfaces="interfaces" :loading="interfacesLoading" @refresh="loadInterfaces" />
                   <Input v-model.number="editData.listenPort" type="number" class="h-5 text-[9px] px-1 w-12" placeholder="端口" />
                   <span class="text-muted-foreground">→</span>
                   <Input v-model="editData.targetAddr" class="h-5 text-[9px] px-1 flex-1" placeholder="目标IP/域名" />
@@ -237,10 +237,7 @@ function protoLabel(p: string) {
           <tr v-if="showAddRow" class="border-b border-primary/30 bg-primary/5">
             <td colspan="7" class="px-0.5 py-0.5">
               <div class="flex gap-1 items-center">
-                <select v-model="newRule.listenAddr"
-                  class="h-5 text-[9px] bg-background border border-border rounded-sm px-0.5 w-16">
-                  <option v-for="iface in interfaces" :key="iface.ip" :value="iface.ip">{{ iface.ip }}</option>
-                </select>
+                <ListenAddressInput v-model="newRule.listenAddr" :interfaces="interfaces" :loading="interfacesLoading" @refresh="loadInterfaces" />
                 <Input v-model.number="newRule.listenPort" type="number" class="h-5 text-[9px] px-1 w-12" placeholder="端口"
                   @blur="onListenPortBlur" />
                 <span class="text-muted-foreground">→</span>

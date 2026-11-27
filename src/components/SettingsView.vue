@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { useTauriCommand } from "@/composables/useTauriCommand";
 import HotkeyInput from "@/components/HotkeyInput.vue";
+import PersonalApiConnection from "./PersonalApiConnection.vue";
 import { pluginRegistry } from "@/plugins/registry";
 import { toast } from "vue-sonner";
 import type { Snapshot } from "@/plugins/network-traffic/types";
@@ -225,6 +226,13 @@ async function setTheme(theme: string) {
           <Switch :model-value="localSettings.auto_start" @update:model-value="onAutoStartChange" />
         </div>
       </CardContent>
+    </Card>
+
+    <Card>
+      <CardHeader class="py-1 px-2">
+        <CardTitle class="text-xs">PersonalApiV2 连接</CardTitle>
+      </CardHeader>
+      <CardContent class="px-2 pb-2"><PersonalApiConnection /></CardContent>
     </Card>
 
     <Card>
