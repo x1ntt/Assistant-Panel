@@ -253,6 +253,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::todo::todo_sync_read,
+            commands::todo::todo_sync_apply,
+            modules::personal_api::todo_request,
             commands::todo::get_todo_document,
             commands::todo::save_todo_document,
             commands::network_traffic::get_network_traffic_snapshot,

@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { useTauriCommand } from "@/composables/useTauriCommand";
 import HotkeyInput from "@/components/HotkeyInput.vue";
+import { onlineMode, setOnlineMode } from "@/plugins/todo/mode";
 import PersonalApiConnection from "./PersonalApiConnection.vue";
 import { pluginRegistry } from "@/plugins/registry";
 import { toast } from "vue-sonner";
@@ -232,7 +233,14 @@ async function setTheme(theme: string) {
       <CardHeader class="py-1 px-2">
         <CardTitle class="text-xs">PersonalApiV2 连接</CardTitle>
       </CardHeader>
-      <CardContent class="px-2 pb-2"><PersonalApiConnection /></CardContent>
+      <CardContent class="px-2 pb-2 space-y-2">
+        <div class="flex items-center justify-between">
+          <Label class="text-[10px]" for="todo-online">待办在线模式</Label>
+          <Switch id="todo-online" :model-value="onlineMode" @update:model-value="setOnlineMode" />
+        </div>
+        <p class="text-[10px] text-muted-foreground">关闭后仅在本机记录。开启后使用下方连接同步，断网可继续编辑。</p>
+        <PersonalApiConnection />
+      </CardContent>
     </Card>
 
     <Card>
