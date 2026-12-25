@@ -1,0 +1,40 @@
+{
+  "config_version": 1,
+  "server": "https://xint.top/index.php/action/personal-api-v2",
+  "key": "YOUR_NEW_API_KEY",
+  "node_id": "PWRD",
+  "node_name": "PWRD",
+  "allow_insecure_http": false,
+  "poll_interval": 5,
+  "collectors": {
+    "system": {
+      "enabled": true,
+      "interval": 2
+    },
+    "gold": {
+      "enabled": false,
+      "interval": 60,
+      "api_url": "https://hq.sinajs.cn/list=hf_XAU,gds_AU9999,hf_XAG",
+      "use_env_proxy": true,
+      "source": "minute"
+    },
+    "weather": {
+      "enabled": false,
+      "interval": 300,
+      "city": "Beijing",
+      "lang": "zh"
+    },
+    "port": {
+      "enabled": false,
+      "interval": 30,
+      "timeout": 3,
+      "targets": [
+        {
+          "host": "127.0.0.1",
+          "port": 443,
+          "name": "本机 HTTPS"
+        }
+      ]
+    }
+  }
+}
