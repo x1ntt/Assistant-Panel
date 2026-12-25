@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>InfoPanel — 信息聚合仪表盘</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>">
+</head>
+<body>
+    <header>
+        <div class="header-left">
+            <h1>📊 InfoPanel</h1>
+            <span class="subtitle">信息聚合仪表盘</span>
+        </div>
+        <div class="header-right">
+            <span id="last-update" class="meta-text">等待数据...</span>
+            <span id="node-count" class="meta-text">0 节点</span>
+            <button id="wallpaper-btn" title="壁纸设置">🎨</button>
+            <button id="refresh-btn" title="手动刷新">🔄</button>
+        </div>
+    </header>
+
+    <main id="dashboard">
+        <div id="loading" class="loading">
+            <div class="spinner"></div>
+            <p>正在连接服务端...</p>
+        </div>
+    </main>
+
+    <footer>
+        <span>InfoPanel v1.0 · 自动刷新 5s · <a href="/api/nodes" target="_blank">API</a> · <a href="/info_bj1.html" target="_blank">壁纸 HUD</a></span>
+    </footer>
+
+    <!-- 壁纸设置模态框 -->
+    <div id="wallpaper-modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.7);z-index:1000;justify-content:center;align-items:center">
+        <div style="background:var(--card-bg,#1e1e1e);border-radius:12px;padding:24px;max-width:700px;width:90%;position:relative;border:1px solid rgba(255,255,255,0.1);max-height:90vh;overflow-y:auto">
+            <button onclick="closeWallpaperModal()" style="position:absolute;top:12px;right:12px;background:none;border:none;color:white;font-size:20px;cursor:pointer;opacity:0.6">✕</button>
+            <h3 style="margin:0 0 16px;font-size:18px;color:white">🎨 壁纸设置</h3>
+
+            <!-- 当前壁纸预览 -->
+            <div style="margin-bottom:16px">
+                <div style="position:relative;width:100%;padding-top:56.25%;border-radius:8px;overflow:hidden;background:rgba(0,0,0,0.3)">
+                    <img id="wallpaper-preview" src="/static/wallpaper.jpg" style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
+                </div>
+            </div>
+
+            <!-- 上传新壁纸 -->
+            <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px">
+                <label style="flex:1;padding:10px;background:rgba(255,255,255,0.1);border-radius:6px;text-align:center;cursor:pointer;color:rgba(255,255,255,0.8);font-size:14px">
+                    📁 选择图片
+                    <input type="file" id="wallpaper-file" accept="image/jpeg,image/png,image/webp" style="display:none">
+                </label>
+                <button id="upload-btn" disabled style="padding:10px 24px;background:var(--accent,#4a9eff);color:white;border:none;border-radius:6px;cursor:pointer;font-size:14px;opacity:0.5">上传</button>
+            </div>
+            <p style="margin:0 0 16px;font-size:12px;color:rgba(255,255,255,0.4)">支持 JPG、PNG、WebP 格式，最大 10MB</p>
+            <div id="upload-status" style="margin-bottom:16px;font-size:13px;display:none"></div>
+
+            <!-- 壁纸画廊 -->
+            <div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:16px">
+                <h4 style="margin:0 0 12px;font-size:14px;color:rgba(255,255,255,0.8)">📁 历史壁纸</h4>
+                <div id="wallpaper-gallery" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px">
+                    <!-- 壁纸缩略图将在这里动态加载 -->
+                </div>
+                <div id="gallery-loading" style="text-align:center;padding:20px;color:rgba(255,255,255,0.4);display:none">加载中...</div>
+                <div id="gallery-empty" style="text-align:center;padding:20px;color:rgba(255,255,255,0.4);display:none">暂无历史壁纸</div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/app.js?v=3"></script>
+    <script>
+    // ── 壁纸设置功能 ──
+    const wallpaperBtn = document.getElementById('wallpaper-btn');
+    const wallpaperModal = document.getElementById('wallpaper-modal');
+    const wallpaperFile = document.getElementById('wallpaper-file');
+    const wallpaperPreview = document.getElementById('wallpaper-preview');
+    const uploadBtn = document.getElementById('upload-btn');
+    const uploadStatus = document.getElementById('upload-status');
+    const wallpaperGallery = document.getElementById('wallpaper-gallery');
+    const galleryLoading = document.getElementById('gallery-loading');
+    const galleryEmpty = document.getElementById('gallery-empty');
+
+    let selectedFile = null;
+
+    // Ask for the token when no local credential is configured.
+    function getToken() {
+        return localStorage.getItem('infopanel_token') || window.prompt('InfoPanel Token') || '';
+    }
+
+    // 打开模态框
+    wallpaperBtn.addEventListener('click', function() {
+        wallpaperModal.style.display = 'flex';
+        loadCurrentWallpaper();
+        loadWallpaperGallery();
+    });
+
+    // 加载当前壁纸
+    function loadCurrentWallpaper() {
+        fetch('/api/wallpaper')
+            .then(r => r.json())
+            .then(data => {
+                if (data.url) {
+                    wallpaperPreview.src = data.url + '?t=' + Date.now();
+                    wallpaperPreview.style.display = 'block';
+                }
+            })
+            .catch(() => {});
+    }
+
+    // 加载壁纸画廊
+    function loadWallpaperGallery() {
+        galleryLoading.style.display = 'block';
+        galleryEmpty.style.display = 'none';
+        wallpaperGallery.innerHTML = '';
+
+        fetch('/api/wallpapers')
+            .then(r => r.json())
+            .then(wallpapers => {
+                galleryLoading.style.display = 'none';
+
+                if (wallpapers.length === 0) {
+                    galleryEmpty.style.display = 'block';
+                    return;
+                }
+
+                wallpapers.forEach(wp => {
+                    const item = document.createElement('div');
+                    item.style.cssText = 'position:relative;border-radius:6px;overflow:hidden;cursor:pointer;border:2px solid transparent;transition:all 0.2s';
+                    item.innerHTML = `
+                        <div style="position:relative;padding-top:56.25%;background:rgba(0,0,0,0.3)">
+                            <img src="${wp.url}?t=${Date.now()}" style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
+                        </div>
+                        <div style="padding:4px;font-size:10px;color:rgba(255,255,255,0.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${wp.name}">${wp.name}</div>
+                    `;
+
+                    // 点击设置为当前壁纸
+                    item.addEventListener('click', function() {
+                        setWallpaper(wp.name);
+                    });
+
+                    // 悬停效果
+                    item.addEventListener('mouseenter', function() {
+                        this.style.borderColor = 'var(--accent,#4a9eff)';
+                        this.style.transform = 'scale(1.02)';
+                    });
+                    item.addEventListener('mouseleave', function() {
+                        this.style.borderColor = 'transparent';
+                        this.style.transform = 'scale(1)';
+                    });
+
+                    wallpaperGallery.appendChild(item);
+                });
+            })
+            .catch(() => {
+                galleryLoading.style.display = 'none';
+                galleryEmpty.style.display = 'block';
+                galleryEmpty.textContent = '加载失败';
+            });
+    }
+
+    // 设置壁纸
+    function setWallpaper(name) {
+        fetch('/api/wallpaper/set', {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + getToken(),
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ name: name })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.ok) {
+                showStatus('✅ 壁纸已切换: ' + name, 'success');
+                // 更新预览
+                wallpaperPreview.src = data.url + '?t=' + Date.now();
+            } else {
+                showStatus('❌ ' + (data.error || '切换失败'), 'error');
+            }
+        })
+        .catch(err => {
+            showStatus('❌ 切换失败: ' + err.message, 'error');
+        });
+    }
+
+    // 关闭模态框
+    window.closeWallpaperModal = function() {
+        wallpaperModal.style.display = 'none';
+        selectedFile = null;
+        wallpaperFile.value = '';
+        uploadBtn.disabled = true;
+        uploadBtn.style.opacity = '0.5';
+        uploadStatus.style.display = 'none';
+    };
+
+    // 点击背景关闭
+    wallpaperModal.addEventListener('click', function(e) {
+        if (e.target === wallpaperModal) closeWallpaperModal();
+    });
+
+    // 选择文件
+    wallpaperFile.addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        // 验证文件类型
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+        if (!allowedTypes.includes(file.type)) {
+            showStatus('❌ 不支持的格式，请选择 JPG、PNG 或 WebP 图片', 'error');
+            return;
+        }
+
+        // 验证文件大小 (10MB)
+        if (file.size > 10 * 1024 * 1024) {
+            showStatus('❌ 文件过大，最大 10MB', 'error');
+            return;
+        }
+
+        selectedFile = file;
+        uploadBtn.disabled = false;
+        uploadBtn.style.opacity = '1';
+
+        // 预览
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            wallpaperPreview.src = e.target.result;
+            wallpaperPreview.style.display = 'block';
+        };
+        reader.readAsDataURL(file);
+
+        showStatus('✅ 已选择: ' + file.name, 'success');
+    });
+
+    // 上传文件
+    uploadBtn.addEventListener('click', function() {
+        if (!selectedFile) return;
+
+        const formData = new FormData();
+        formData.append('file', selectedFile);
+
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = '上传中...';
+        showStatus('⏳ 正在上传...', 'info');
+
+        fetch('/api/wallpaper', {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + getToken()
+            },
+            body: formData
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.ok) {
+                showStatus('✅ 壁纸已上传并设置为当前壁纸！', 'success');
+                // 刷新预览
+                wallpaperPreview.src = data.url + '?t=' + Date.now();
+                selectedFile = null;
+                wallpaperFile.value = '';
+                // 刷新画廊
+                loadWallpaperGallery();
+            } else {
+                showStatus('❌ ' + (data.error || '上传失败'), 'error');
+            }
+        })
+        .catch(err => {
+            showStatus('❌ 上传失败: ' + err.message, 'error');
+        })
+        .finally(() => {
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = '上传';
+            uploadBtn.style.opacity = '0.5';
+        });
+    });
+
+    // 显示状态信息
+    function showStatus(message, type) {
+        uploadStatus.style.display = 'block';
+        uploadStatus.textContent = message;
+        uploadStatus.style.color = type === 'error' ? 'var(--red, #ff4444)' :
+                                   type === 'success' ? 'var(--green, #44ff44)' :
+                                   'rgba(255,255,255,0.6)';
+    }
+    </script>
+</body>
+</html>

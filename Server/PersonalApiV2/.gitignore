@@ -1,0 +1,6 @@
+.tools/
+__pycache__/
+*.pyc
+node/config.json
+node/.venv/
+dist/

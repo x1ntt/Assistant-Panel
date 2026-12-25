@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>InfoPanel Preview</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            overflow: hidden; width: 100%; height: 100%;
+            background: black; color: white;
+            font-family: Arial, sans-serif; font-size: 13px;
+        }
+        #bg {
+            position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%; object-fit: cover; z-index: -1;
+        }
+        .snap-line { position:fixed; background:rgba(255,255,255,0.12); z-index:9999; pointer-events:none; display:none; }
+        .snap-line.h { width:100%; height:1px; }
+        .snap-line.v { width:1px; height:100%; }
+
+        /* ── clock widget (reference: 60vh x 20vh) ── */
+        #clock-widget {
+            position: fixed; width: 75vh; height: 25vh;
+            cursor: move; opacity: 0.95; transition: opacity 0.2s;
+        }
+        #clock-widget:hover { opacity: 1; }
+        .clock-header {
+            display: flex; width: 100%; height: 14%; cursor: move; user-select: none;
+        }
+        .clock-day {
+            width: 13%; display: flex; align-items: center; justify-content: center;
+            background: white; color: black; font-weight: bold;
+            font-size: 4vh; letter-spacing: 1px; opacity: 0.85;
+            text-transform: uppercase; cursor: move;
+        }
+        .clock-time {
+            width: 50%; display: flex; flex-direction: column; justify-content: center;
+            padding-left: 1.5vh; line-height: 1.2;
+        }
+        .clock-time .t { font-size: 1.8vh; font-weight: bold; letter-spacing: 0.2vh; }
+        .clock-time .d { font-size: 1.4vh; opacity: 0.7; letter-spacing: 0.15vh; }
+        .clock-divider {
+            width: 100%; height: 2px; background: rgba(255,255,255,0.85);
+        }
+        #clock-canvas {
+            display: block; width: 100%; height: calc(73% - 2px);
+        }
+
+        /* ── info cards ── */
+        .ip-card {
+            position: fixed; width: 240px;
+            background: transparent; cursor: move;
+            opacity: 0.88; transition: opacity 0.2s;
+        }
+        .ip-card:hover { opacity: 1; }
+        .card-handle {
+            padding: 4px 6px; cursor: move; user-select: none;
+            font-weight: bold; font-size: 12px; letter-spacing: 2px;
+            text-transform: uppercase; opacity: 0.8;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .card-body { padding: 6px; }
+        .stale-tag { font-size: 10px; opacity: 0.35; }
+        .row {
+            display: flex; justify-content: space-between; align-items: baseline;
+            font-size: 12px; line-height: 20px;
+        }
+        .row .lb { opacity: 0.7; }
+        .row .vl { }
+        .row .vl.b { font-weight: bold; }
+        .sub { margin-top: 3px; }
+        .sub .row { font-size: 11px; line-height: 18px; }
+        .sub .row .lb { opacity: 0.5; }
+        .bar-w { width: 100%; height: 3px; background: rgba(255,255,255,0.06); margin: 2px 0 4px; border-radius: 1px; }
+        .bar-f { height: 100%; border-radius: 1px; transition: width 0.5s; background: rgba(255,255,255,0.35); }
+        .sep { height: 1px; background: rgba(255,255,255,0.06); margin: 4px 0; }
+        .badge { display:inline-block; width:5px; height:5px; border-radius:50%; margin-right:4px; vertical-align:middle; background: rgba(255,255,255,0.3); }
+        .badge.dn { background: rgba(255,255,255,0.6); }
+        /* system node indicators */
+        .sys-dots { display:inline-flex; gap:4px; margin-left:6px; vertical-align:middle; }
+        .sys-d { display:inline-block; width:8px; height:8px; border:1.5px solid rgba(255,255,255,0.35); background:transparent; border-radius:1px; cursor:pointer; opacity:0.5; transition:all 0.2s; }
+        .sys-d:hover { opacity:1; border-color:rgba(255,255,255,0.7); }
+        .sys-d.act { border-color:rgba(255,255,255,0.9); opacity:1; }
+        .sys-d.locked { background:rgba(255,255,255,0.8); border-color:rgba(255,255,255,0.9); opacity:1; }
+
+        /* config bar */
+        #config-bar {
+            position: fixed; bottom: 0; left: 0; right: 0;
+            display: flex; align-items: center; gap: 8px;
+            padding: 6px 12px; background: rgba(0,0,0,0.7);
+            border-top: 1px solid rgba(255,255,255,0.15);
+            font-size: 11px; opacity: 0; transition: opacity 0.3s; z-index: 100;
+        }
+        #config-bar:hover, #config-bar:focus-within { opacity: 1; }
+        #config-bar label { color: rgba(255,255,255,0.5); }
+        #config-bar input {
+            background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2);
+            color: white; padding: 3px 8px; border-radius: 3px; font-size: 11px;
+            font-family: monospace; outline: none;
+        }
+        #config-bar .sep-v { width: 1px; height: 14px; background: rgba(255,255,255,0.15); }
+        #config-bar .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; background: rgba(255,255,255,0.2); }
+        #config-bar .dot.on { background: rgba(255,255,255,0.6); }
+    </style>
+</head>
+<body>
+    <img id="bg" src="/static/wallpaper.jpg" onerror="this.style.display='none'">
+    <div class="snap-line h" id="snap-h"></div>
+    <div class="snap-line v" id="snap-v"></div>
+
+    <!-- clock widget -->
+    <div id="clock-widget" style="left:60px;top:60px">
+        <div class="clock-header" id="clock-handle">
+            <div class="clock-day" id="clock-day">THU</div>
+            <div class="clock-time">
+                <div class="t" id="clock-time">10:53 AM</div>
+                <div class="d" id="clock-date">JULY 9, 2026</div>
+            </div>
+        </div>
+        <div class="clock-divider"></div>
+        <canvas id="clock-canvas"></canvas>
+    </div>
+
+    <!-- info cards -->
+    <div class="ip-card" id="card-system" style="left:40px;top:350px">
+        <div class="card-handle">SYSTEM</div>
+        <div class="card-body" id="body-system"></div>
+    </div>
+    <div class="ip-card" id="card-gold" style="left:40px;top:560px">
+        <div class="card-handle">GOLD</div>
+        <div class="card-body" id="body-gold"></div>
+    </div>
+    <div class="ip-card" id="card-weather" style="left:300px;top:350px">
+        <div class="card-handle">WEATHER</div>
+        <div class="card-body" id="body-weather"></div>
+    </div>
+    <div class="ip-card" id="card-port" style="left:300px;top:560px">
+        <div class="card-handle">PORT</div>
+        <div class="card-body" id="body-port"></div>
+    </div>
+
+    <div id="config-bar">
+        <span class="dot off" id="dot"></span>
+        <label>Server</label>
+        <input id="inp-url" type="text" value="http://localhost:8900" style="width:220px" spellcheck="false">
+        <div class="sep-v"></div>
+        <label>Node</label>
+        <input id="inp-node" type="text" value="" placeholder="(auto)" style="width:100px" spellcheck="false">
+    </div>
+
+    <script>
+    /* ═══════════════════════════════════════
+       Snap + Drag (shared by all elements)
+       ═══════════════════════════════════════ */
+    var SNAP_GRID = 40, SNAP_THRESH = 10, CARD_GAP = 16;
+    var snapHEl = document.getElementById('snap-h');
+    var snapVEl = document.getElementById('snap-v');
+    var snapTimer = null;
+    function showSnap(a, p) {
+        if (a === 'h') { snapHEl.style.display = 'block'; snapHEl.style.top = p + 'px'; }
+        else { snapVEl.style.display = 'block'; snapVEl.style.left = p + 'px'; }
+        clearTimeout(snapTimer);
+        snapTimer = setTimeout(function() { snapHEl.style.display = 'none'; snapVEl.style.display = 'none'; }, 800);
+    }
+    function snapVal(v) { var g = Math.round(v / SNAP_GRID) * SNAP_GRID; return Math.abs(v - g) < SNAP_THRESH ? g : v; }
+    function doSnap(x, y, el) {
+        var sx = snapVal(x), sy = snapVal(y);
+        var sw = window.innerWidth, sh = window.innerHeight;
+        var ew = el.offsetWidth, eh = el.offsetHeight;
+        if (Math.abs(sx) < SNAP_THRESH) { sx = CARD_GAP; showSnap('v', CARD_GAP); }
+        if (Math.abs(sy) < SNAP_THRESH) { sy = CARD_GAP; showSnap('h', CARD_GAP); }
+        if (Math.abs(sx + ew - sw) < SNAP_THRESH) { sx = sw - ew - CARD_GAP; showSnap('v', sw - CARD_GAP); }
+        if (Math.abs(sy + eh - sh) < SNAP_THRESH) { sy = sh - eh - CARD_GAP; showSnap('h', sh - CARD_GAP); }
+        return { x: sx, y: sy };
+    }
+    function makeDraggable(el, key, handleEl) {
+        var lx = localStorage.getItem(key + '_x');
+        var ly = localStorage.getItem(key + '_y');
+        if (lx != null && ly != null) { el.style.left = lx + 'px'; el.style.top = ly + 'px'; }
+        handleEl.addEventListener('mousedown', function(e) {
+            e.preventDefault(); e.stopPropagation();
+            var sx = e.clientX, sy = e.clientY;
+            var ox = sx - parseInt(el.style.left || 0), oy = sy - parseInt(el.style.top || 0);
+            var moved = false;
+            function onMove(ev) {
+                var nx = Math.max(0, Math.min(ev.clientX - ox, window.innerWidth - el.offsetWidth));
+                var ny = Math.max(0, Math.min(ev.clientY - oy, window.innerHeight - el.offsetHeight));
+                if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 5) moved = true;
+                el.style.left = nx + 'px'; el.style.top = ny + 'px';
+            }
+            function onUp() {
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onUp);
+                if (moved) { var s = doSnap(parseInt(el.style.left), parseInt(el.style.top), el); el.style.left = s.x + 'px'; el.style.top = s.y + 'px'; }
+                localStorage.setItem(key + '_x', parseInt(el.style.left) || 0);
+                localStorage.setItem(key + '_y', parseInt(el.style.top) || 0);
+            }
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+        });
+    }
+
+    /* ═══════════════════════════════════════
+       Clock Widget
+       ═══════════════════════════════════════ */
+    var clockEl = document.getElementById('clock-widget');
+    var clockCanvas = document.getElementById('clock-canvas');
+    var ctx = clockCanvas.getContext('2d');
+    var COLS = 32, ROWS = 5;
+
+    /* pre-compute per-square random seeds for consistent sparkle */
+    var sqSeeds = [];
+    for (var i = 0; i < COLS * ROWS; i++) {
+        sqSeeds.push({ phase: Math.random() * Math.PI * 2, freq: 0.8 + Math.random() * 2.5, amp: 0.1 + Math.random() * 0.4 });
+    }
+
+    /* size canvas to fill container */
+    function sizeCanvas() {
+        var ct = clockCanvas.parentElement;
+        var w = ct.offsetWidth;
+        var h = ct.offsetHeight * 0.73;
+        clockCanvas.width = w;
+        clockCanvas.height = h;
+    }
+    sizeCanvas();
+    window.addEventListener('resize', sizeCanvas);
+
+    /* make clock draggable */
+    makeDraggable(clockEl, 'w_clock', document.getElementById('clock-handle'));
+
+    /* update clock text */
+    var days = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
+    var months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+    function updateClock() {
+        var now = new Date();
+        var h = now.getHours(), m = now.getMinutes();
+        var ap = h >= 12 ? 'PM' : 'AM';
+        var h12 = h % 12 || 12;
+        document.getElementById('clock-day').textContent = days[now.getDay()];
+        document.getElementById('clock-time').textContent = h12 + ':' + (m < 10 ? '0' : '') + m + ' ' + ap;
+        document.getElementById('clock-date').textContent = months[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear();
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    /* per-column random row state for polyline */
+    var colRows = [], colRows2 = [], colTimers = [], colTimers2 = [];
+    for (var ci = 0; ci < COLS; ci++) {
+        colRows[ci] = Math.floor(Math.random() * ROWS);
+        colRows2[ci] = Math.floor(Math.random() * ROWS);
+        colTimers[ci] = 0;
+        colTimers2[ci] = 0;
+    }
+    var lastFrameTime = 0;
+
+    /* draw animated grid — reference sizing: gap = 2x square */
+    function drawGrid(t) {
+        /* per-column random: each picks next random time 1-100ms */
+        var dt = t - lastFrameTime;
+        lastFrameTime = t;
+        for (var ci = 0; ci < COLS; ci++) {
+            colTimers[ci] -= dt;
+            if (colTimers[ci] <= 0) {
+                colRows[ci] = Math.floor(Math.random() * ROWS);
+                colTimers[ci] = 1 + Math.random() * 99;
+            }
+            colTimers2[ci] -= dt;
+            if (colTimers2[ci] <= 0) {
+                colRows2[ci] = Math.floor(Math.random() * ROWS);
+                colTimers2[ci] = 200 + Math.random() * 300;
+            }
+        }
+
+        var now = new Date();
+        var sec = now.getSeconds();
+        var ms = now.getMilliseconds();
+        var min = now.getMinutes();
+        var time = sec + ms / 1000;
+
+        var W = clockCanvas.width, H = clockCanvas.height;
+        ctx.clearRect(0, 0, W, H);
+
+        /* reference square formula: sq = W / (32 + 31*2) = W / 94 */
+        var sq = W / 94;
+        var gap = sq * 2;
+        var gridW = 32 * sq + 31 * gap;
+        var gridH = 5 * sq + 4 * gap;
+        var ox = (W - gridW) / 2;
+        var oy = (H - gridH) / 2;
+
+        /* current second's column position (float for smooth sweep) */
+        var secFloat = (sec + ms / 1000);
+        var secCol = (secFloat / 60) * COLS;
+
+        for (var row = 0; row < ROWS; row++) {
+            for (var col = 0; col < COLS; col++) {
+                var x = ox + col * (sq + gap);
+                var y = oy + row * (sq + gap);
+                var idx = row * COLS + col;
+                var seed = sqSeeds[idx];
+
+                /* per-square pulse: each has its own frequency and phase */
+                var pulse = Math.sin(t * 0.001 * seed.freq + seed.phase) * 0.5 + 0.5;
+
+                /* base ambient */
+                var alpha = 0.2 + pulse * seed.amp * 0.3;
+
+                /* time sweep: highlight column near current second */
+                var colDist = Math.abs(col - secCol);
+                if (colDist > 16) colDist = 32 - colDist;
+                if (colDist < 1) alpha += 0.3;
+                else if (colDist < 2) alpha += 0.15;
+                else if (colDist < 3) alpha += 0.08;
+
+                /* minute row highlight */
+                var minRow = (min / 60) * ROWS;
+                var rowDist = Math.abs(row - minRow);
+                if (rowDist < 0.5) alpha += 0.06;
+
+                /* fast sparkle: hash changes every ~200ms */
+                var hashPhase = Math.floor(t / 200) + idx * 7;
+                var hash = ((hashPhase * 2654435769) >>> 0) % 100;
+                if (hash < 2) alpha = 1;
+                else if (hash < 6) alpha += 0.18;
+
+                alpha = Math.min(alpha, 0.95);
+
+                ctx.strokeStyle = 'rgba(255,255,255,' + alpha.toFixed(3) + ')';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(x, y, sq, sq);
+
+            }
+        }
+
+        /* polyline chart: each column has its own random row, updates independently */
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (var ci = 0; ci < COLS; ci++) {
+            var px = ox + ci * (sq + gap) + sq / 2;
+            var py = oy + colRows[ci] * (sq + gap) + sq / 2;
+            if (ci === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+        ctx.stroke();
+        ctx.beginPath();
+        for (var ci2 = 0; ci2 < COLS; ci2++) {
+            var px2 = ox + ci2 * (sq + gap) + sq / 2;
+            var py2 = oy + colRows2[ci2] * (sq + gap) + sq / 2;
+            if (ci2 === 0) ctx.moveTo(px2, py2);
+            else ctx.lineTo(px2, py2);
+        }
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.stroke();
+
+        requestAnimationFrame(drawGrid);
+    }
+    requestAnimationFrame(drawGrid);
+
+    /* ═══════════════════════════════════════
+       Info Cards
+       ═══════════════════════════════════════ */
+    var CARD_IDS = ['system','gold','weather','port'];
+    CARD_IDS.forEach(function(id) {
+        makeDraggable(
+            document.getElementById('card-' + id),
+            'w_' + id,
+            document.querySelector('#card-' + id + ' .card-handle')
+        );
+    });
+
+    /* ── config ── */
+    var SERVER_URL = localStorage.getItem('ip_server') || window.location.origin;
+    var TARGET_NODE = localStorage.getItem('ip_node') || '';
+    var allNodes = {}, nodeData = null, staleData = {}, staleSince = {};
+    var goldLastData = {}, goldStale = {};
+    /* system multi-node state */
+    var systemNodes = [], currentSysIdx = 0, lockedSysIdx = -1, autoCycleTimer = null;
+    var CYCLE_MS = 30000;
+
+    var dot = document.getElementById('dot');
+    var inpUrl = document.getElementById('inp-url');
+    var inpNode = document.getElementById('inp-node');
+    inpUrl.value = SERVER_URL; inpNode.value = TARGET_NODE;
+    inpUrl.addEventListener('change', function() { SERVER_URL = inpUrl.value.replace(/\/+$/, ''); localStorage.setItem('ip_server', SERVER_URL); fetchData(); });
+    inpNode.addEventListener('change', function() { TARGET_NODE = inpNode.value.trim(); localStorage.setItem('ip_node', TARGET_NODE); fetchData(); });
+
+    /* ── helpers ── */
+    function esc(s) { return s == null ? '' : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+    function R(lb, v) { return '<div class="row"><span class="lb">' + lb + '</span><span class="vl">' + v + '</span></div>'; }
+    function B(p) { return '<div class="bar-w"><div class="bar-f" style="width:' + p + '%"></div></div>'; }
+    function fmtBytes(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB/s' : b >= 1024 ? (b / 1024).toFixed(0) + ' KB/s' : b + ' B/s'; }
+    function pickNode(nodes) { var k = Object.keys(nodes); if (!k.length) return null; return TARGET_NODE && nodes[TARGET_NODE] ? nodes[TARGET_NODE] : nodes[k[0]]; }
+    function staleTag(name) { if (!staleSince[name]) return ''; var sec = Math.floor((Date.now() - staleSince[name]) / 1000); if (sec < 5) return ''; return '<span class="stale-tag">stale ' + sec + 's</span>'; }
+
+    /* ── system node auto-cycle ── */
+    function startAutoCycle() {
+        if (autoCycleTimer) clearInterval(autoCycleTimer);
+        if (systemNodes.length <= 1 || lockedSysIdx >= 0) return;
+        autoCycleTimer = setInterval(function() {
+            if (lockedSysIdx >= 0) return;
+            currentSysIdx = (currentSysIdx + 1) % systemNodes.length;
+            renderCards();
+        }, CYCLE_MS);
+    }
+
+    /* ── indicator click/dblclick ── */
+    var _clickTimer = null;
+    var sysCard = document.getElementById('card-system');
+    sysCard.addEventListener('click', function(e) {
+        var dot = e.target.closest('.sys-d');
+        if (!dot) return;
+        var idx = parseInt(dot.getAttribute('data-si'));
+        if (isNaN(idx)) return;
+        /* delay click to distinguish from dblclick */
+        clearTimeout(_clickTimer);
+        _clickTimer = setTimeout(function() {
+            currentSysIdx = idx;
+            renderCards();
+            startAutoCycle(); /* 重置轮换计时器 */
+        }, 250);
+    });
+    sysCard.addEventListener('dblclick', function(e) {
+        var dot = e.target.closest('.sys-d');
+        if (!dot) return;
+        e.preventDefault();
+        clearTimeout(_clickTimer);
+        var idx = parseInt(dot.getAttribute('data-si'));
+        if (isNaN(idx)) return;
+        lockedSysIdx = (lockedSysIdx === idx) ? -1 : idx;
+        if (lockedSysIdx >= 0) currentSysIdx = idx;
+        renderCards();
+        startAutoCycle(); /* 重置或停止轮换 */
+    });
+
+    /* ── render ── */
+    var renderers = {
+        system: function(d) {
+            var s = R('CPU', d.cpu_percent + '%') + B(d.cpu_percent);
+            s += R('MEM', d.memory.used_gb + ' / ' + d.memory.total_gb + ' GB') + B(d.memory.percent);
+
+            /* 磁盘: 每个分区独立的读写速度 + 活动时间 + 使用率 */
+            if (d.partitions && d.partitions.length) {
+                s += '<div class="sub">';
+                for (var i = 0; i < d.partitions.length; i++) {
+                    var p = d.partitions[i];
+                    var mp = p.mountpoint.length > 14 ? '..' + p.mountpoint.slice(-12) : p.mountpoint;
+                    var r = p.read_mb_s || 0, w = p.write_mb_s || 0;
+                    var ioInfo = '(R' + r.toFixed(2) + '/' + w.toFixed(2) + 'MB/s)';
+                    var busy = p.busy_percent != null ? '[' + p.busy_percent + '%]' : '';
+                    s += R(mp, ioInfo + busy + ' ' + p.percent + '%') + B(p.percent);
+                }
+                s += '</div>';
+            }
+
+            /* 负载 */
+            if (d.load_avg) {
+                s += '<div class="sep"></div>';
+                s += R('LOAD', d.load_avg['1m'] + ' / ' + d.load_avg['5m'] + ' / ' + d.load_avg['15m']);
+            }
+
+            /* 网络: 每个物理接口 */
+            if (d.network_ifaces && d.network_ifaces.length) {
+                s += '<div class="sep"></div>';
+                for (var j = 0; j < d.network_ifaces.length; j++) {
+                    var iface = d.network_ifaces[j];
+                    var ifname = iface.name.length > 12 ? iface.name.slice(0, 12) : iface.name;
+                    s += R(ifname, '\u2191' + fmtBytes(iface.up_bytes_s) + ' \u2193' + fmtBytes(iface.down_bytes_s));
+                }
+            }
+            return s;
+        },
+        gold: function(d, stale) {
+            var m = d.metals || d; var s = '';
+            var list = [['Au9999', '黄金_9999'], ['LONDON', '伦敦金(现货黄金)'], ['SILVER', '白银价格']];
+            for (var i = 0; i < list.length; i++) {
+                var lb = list[i][0], k = list[i][1], v = m[k];
+                if (!v) continue;
+                s += '<div class="sep"></div><div style="font-size:11px;opacity:' + (stale ? '0.4' : '0.7') + ';margin-bottom:2px' + (stale ? ';color:var(--red)' : '') + '">' + lb + (stale ? ' ⚠' : '') + '</div>';
+                var unitMap = { '元/克': '/g', '美元/盎司': '/oz' };
+                s += R('SELL', v.sell_price + (unitMap[esc(v.unit)] || ''));
+                s += R('HIGH', v.high_price) + R('LOW', v.low_price);
+            }
+            return s;
+        },
+        weather: function(d) {
+            return R('TEMP', d.temperature_c + 'C') + R('FEELS', d.feels_like_c + 'C')
+                + R('DESC', esc(d.description || ''))
+                + R('HUM', d.humidity + '%') + R('WIND', d.wind_kmph + ' km/h')
+                + R('UV', d.uv_index) + R('VIS', d.visibility_km + ' km');
+        },
+        port: function(d) {
+            var s = '<div class="sub">';
+            for (var i = 0; i < (d.targets || []).length; i++) {
+                var t = d.targets[i], st = t.reachable ? 'UP' : 'DOWN', lt = t.latency_ms != null ? ' ' + t.latency_ms + 'ms' : '';
+                s += '<div class="row"><span class="lb"><span class="badge' + (t.reachable ? '' : ' dn') + '"></span>' + esc(t.name) + '</span><span class="vl">' + st + lt + '</span></div>';
+            }
+            s += '</div>'; var sm = d.summary || {};
+            return s + R('SUM', (sm.reachable || 0) + ' up / ' + (sm.unreachable || 0) + ' down');
+        }
+    };
+    function renderCards() {
+        /* ── system card: multi-node with indicators ── */
+        var sysHandle = document.querySelector('#card-system .card-handle');
+        var sysBody = document.getElementById('body-system');
+        if (systemNodes.length > 0) {
+            var node = systemNodes[currentSysIdx];
+            /* build indicators */
+            var dots = '';
+            if (systemNodes.length > 1) {
+                dots = ' <span class="sys-dots">';
+                for (var i = 0; i < systemNodes.length; i++) {
+                    var cls = 'sys-d';
+                    if (i === lockedSysIdx) cls += ' locked';
+                    else if (i === currentSysIdx) cls += ' act';
+                    dots += '<span class="' + cls + '" data-si="' + i + '" title="' + esc(systemNodes[i].name) + '"></span>';
+                }
+                dots += '</span>';
+            }
+            sysHandle.innerHTML = 'SYSTEM' + dots;
+            sysBody.innerHTML = '<div class="row" style="margin-bottom:4px"><span class="lb">NODE</span><span class="vl" style="font-size:0.9em">' + esc(node.name) + '</span></div>' + renderers.system(node.data);
+        } else {
+            sysHandle.innerHTML = 'SYSTEM';
+            sysBody.innerHTML = '<div style="opacity:0.3;padding:4px">waiting...</div>';
+        }
+
+        /* ── other cards ── */
+        var labels = { gold: 'GOLD', weather: 'WEATHER', port: 'PORT' };
+        for (var i = 0; i < CARD_IDS.length; i++) {
+            var name = CARD_IDS[i];
+            if (name === 'system') continue;
+            /* gold: use cached data from any node that has it */
+            if (name === 'gold') {
+                var gdata = null, gstale = false;
+                for (var gid in goldLastData) {
+                    if (goldLastData[gid]) { gdata = goldLastData[gid]; gstale = goldStale[gid]; break; }
+                }
+                document.querySelector('#card-gold .card-handle').innerHTML = 'GOLD' + (gdata && gdata.date ? ' ' + gdata.date : '') + (gstale ? ' <span style="color:var(--red);font-size:0.8em">⚠</span>' : '');
+                var gBody = document.getElementById('body-gold');
+                gBody.innerHTML = gdata ? renderers.gold(gdata, gstale) : '<div style="opacity:0.3;padding:4px">waiting...</div>';
+                continue;
+            }
+            var entry = nodeData && nodeData.collectors ? nodeData.collectors[name] : null;
+            var fresh = entry && entry.status === 'ok' && entry.data;
+            if (fresh) { staleData[name] = entry.data; staleSince[name] = null; }
+            document.querySelector('#card-' + name + ' .card-handle').innerHTML = labels[name] + staleTag(name);
+            var body = document.getElementById('body-' + name), data = staleData[name];
+            body.innerHTML = data ? renderers[name](data) : '<div style="opacity:0.3;padding:4px">waiting...</div>';
+        }
+    }
+
+    /* ── fetch ── */
+    function fetchData() {
+        fetch(SERVER_URL + '/api/nodes')
+            .then(function(r) { if (!r.ok) throw 0; return r.json(); })
+            .then(function(nodes) {
+                allNodes = nodes;
+                /* set nodeData for non-system cards (port, weather, etc.) */
+                var k = Object.keys(nodes);
+                if (TARGET_NODE && nodes[TARGET_NODE]) nodeData = nodes[TARGET_NODE];
+                else if (k.length > 0) nodeData = nodes[k[0]];
+                /* collect system nodes */
+                var prev = systemNodes.length > 0 ? systemNodes[currentSysIdx] : null;
+                systemNodes = [];
+                for (var id in nodes) {
+                    var sys = nodes[id].collectors && nodes[id].collectors.system;
+                    if (sys && sys.status === 'ok' && sys.data) {
+                        systemNodes.push({ id: id, name: nodes[id].meta && nodes[id].meta.node_name || id, data: sys.data });
+                    }
+                }
+                /* restore current idx */
+                if (prev && systemNodes.length > 0) {
+                    for (var i = 0; i < systemNodes.length; i++) {
+                        if (systemNodes[i].id === prev.id) { currentSysIdx = i; break; }
+                    }
+                }
+                if (currentSysIdx >= systemNodes.length) currentSysIdx = 0;
+                /* gold cache */
+                for (var gid in nodes) {
+                    var g = nodes[gid].collectors && nodes[gid].collectors.gold;
+                    if (g && g.status === 'ok' && g.data) { goldLastData[gid] = g.data; goldStale[gid] = false; }
+                    else if (goldLastData[gid]) { goldStale[gid] = true; }
+                }
+                dot.className = 'dot on';
+                renderCards();
+            })
+            .catch(function() { markAllStale(); dot.className = 'dot off'; renderCards(); });
+    }
+    function markAllStale() { var now = Date.now(); for (var i = 0; i < CARD_IDS.length; i++) { var n = CARD_IDS[i]; if (staleData[n] && !staleSince[n]) staleSince[n] = now; } }
+    fetchData();
+    setInterval(fetchData, 3000);
+    /* 启动自动轮换（只调用一次，不在 fetchData 中重复调用） */
+    setTimeout(startAutoCycle, 5000);
+    setInterval(function() { var hasStale = false; for (var k in staleSince) { if (staleSince[k]) { hasStale = true; break; } } if (hasStale) renderCards(); }, 1000);
+
+    /* ── 动态加载壁纸 + 自动检测更新 ── */
+    (function() {
+        var bgImg = document.getElementById('bg');
+        var currentWallpaperUrl = '';
+
+        function loadWallpaper() {
+            fetch('/api/wallpaper')
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (data.url && data.url !== currentWallpaperUrl) {
+                        currentWallpaperUrl = data.url;
+                        bgImg.src = data.url + '?t=' + Date.now();
+                        bgImg.style.display = 'block';
+                    }
+                })
+                .catch(function() { /* 保持默认壁纸 */ });
+        }
+
+        // 初始加载
+        loadWallpaper();
+
+        // 每 5 秒检测壁纸变化
+        setInterval(loadWallpaper, 5000);
+    })();
+    </script>
+</body>
+</html>

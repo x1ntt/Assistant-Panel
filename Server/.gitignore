@@ -1,0 +1,27 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+/mimoclaw_workspace/config*.yaml
+!/mimoclaw_workspace/config.example.yaml
+/PersonalApi/api.txt
+
+# Runtime data and local tooling
+__pycache__/
+*.py[cod]
+.venv/
+.mimocode/
+node_modules/
+*.log
+*.sqlite*
+*.db
+
+# Archives, backups and browser captures
+*.zip
+*.rar
+/mimoclaw_workspace/备份/
+/mimoclaw_workspace/参考/
+/mimoclaw_workspace/test/icbc_*.png
+/mimoclaw_workspace/test/icbc_src.html
